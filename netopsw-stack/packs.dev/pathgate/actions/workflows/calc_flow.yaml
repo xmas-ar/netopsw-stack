@@ -1,0 +1,41 @@
+version: 1.0
+description: Calculates (a + b) * (c + d)
+
+input:
+  - a: 0
+  - b: 0
+  - c: 0
+  - d: 0
+
+vars:
+  - ab: 0
+  - cd: 0
+  - abcd: 0
+
+tasks:
+  task1:
+    action: math.add
+    input:
+      operand1: <% ctx().a %>
+      operand2: <% ctx().b %>
+    next:
+      - when: <% succeeded() %>
+        publish: ab=<% result() %>
+        do: task3
+
+  task2:
+    action: math.add operand1=<% ctx().c %> operand2=<% ctx().d %>
+    next:
+      - when: <% succeeded() %>
+        publish: cd=<% result() %>
+        do: task3
+
+  task3:
+    join: all
+    action: math.multiply operand1=<% ctx().ab %> operand2=<% ctx().cd %>
+    next:
+      - when: <% succeeded() %>
+        publish: abcd=<% result() %>
+
+output:
+  - result: <% ctx().abcd %>

@@ -1,0 +1,49 @@
+version: 1.0
+description: Look up hostname in NetBox, get IP and run commands on Juniper
+
+input:
+  - hostname
+
+vars:
+  - raw_result: null
+  - device_id: null
+  - ip_address: null
+
+tasks:
+  # [103, 86]
+  get_device:
+    action: netbox.get.dcim.devices
+    input:
+      name: ["{{ ctx().hostname }}"]
+    next:
+      - when: <% succeeded() %>
+        publish:
+          - raw_result: <% result() %>
+        do: parse_result
+
+  # [3, 236]
+  parse_result:
+    action: core.noop
+    next:
+      - when: <% succeeded() %>
+        publish:
+          - device_id: <% ctx().raw_result.result.raw.results[0].id %>
+          - ip_address: <% ctx().raw_result.result.raw.results[0].primary_ip4.address %>
+        do: run_show_commands
+
+  # [153, 386]
+  run_show_commands:
+    action: ansible.command
+    input:
+      hosts: "{{ ctx().ip_address }}"
+      cmd: "show version"
+    next:
+      - when: <% succeeded() %>
+        do: run_show_interfaces
+
+  # [3, 536]
+  run_show_interfaces:
+    action: ansible.command
+    input:
+      hosts: "{{ ctx().ip_address }}"
+      cmd: "show interfaces terse"

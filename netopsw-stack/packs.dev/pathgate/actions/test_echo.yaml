@@ -1,0 +1,10 @@
+---
+name: test_echo
+pack: pathgate
+runner_type: orquesta
+entry_point: workflows/test_echo.yaml
+enabled: true
+parameters:
+  hostname:
+    type: string
+    required: true

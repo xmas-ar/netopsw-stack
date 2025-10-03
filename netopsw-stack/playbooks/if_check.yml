@@ -1,0 +1,30 @@
+---
+- name: Interface unit precheck
+  hosts: all
+  gather_facts: false
+  vars:
+    base_if: "{{ base_if | default(omit) }}"
+    unit: "{{ unit | default(omit) }}"
+  tasks:
+    - name: Validate required vars are provided
+      ansible.builtin.assert:
+        that:
+          - base_if is defined
+          - unit is defined
+        fail_msg: "Missing required vars: base_if and unit"
+
+    - name: Check if interface unit already exists
+      junipernetworks.junos.junos_command:
+        commands:
+          - "show configuration interfaces {{ base_if }} | display set | match 'unit {{ unit }} '"
+      register: ifcheck
+      changed_when: false
+
+    - name: Fail if unit already exists on device
+      ansible.builtin.fail:
+        msg: "Interface {{ base_if }}.{{ unit }} already exists on device"
+      when: (ifcheck.stdout is defined) and (ifcheck.stdout[0] | length > 0)
+
+    - name: Report interface unit availability
+      ansible.builtin.debug:
+        msg: "OK: Interface {{ base_if }}.{{ unit }} is free"

@@ -1,0 +1,20 @@
+---
+name: calc_flow
+pack: pathgate
+runner_type: orquesta
+entry_point: workflows/calc_flow.yaml
+enabled: true
+description: "(a+b) * (c+d) with Orquesta"
+parameters:
+  a:
+    type: integer
+    default: 0
+  b:
+    type: integer
+    default: 0
+  c:
+    type: integer
+    default: 0
+  d:
+    type: integer
+    default: 0

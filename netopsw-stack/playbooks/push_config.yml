@@ -1,0 +1,31 @@
+---
+- name: Push rendered configuration to device
+  hosts: all
+  gather_facts: false
+  vars:
+    config_text: "{{ config_text | default('') }}"
+  tasks:
+    - name: Ensure config_text provided
+      ansible.builtin.assert:
+        that:
+          - config_text | length > 0
+        fail_msg: "config_text is empty"
+
+    - name: Push candidate configuration in set-format
+      junipernetworks.junos.junos_config:
+        lines: "{{ config_text.split('\n') }}"
+        format: set
+        comment: "Applied by StackStorm"
+        confirm: 0
+        diffs_file: /tmp/ansible_junos_diffs.txt
+        save: false
+      register: push_result
+
+    - name: Commit configuration
+      junipernetworks.junos.junos_commit:
+        comment: "Commit by StackStorm"
+      when: push_result is succeeded
+
+    - name: Show commit result
+      ansible.builtin.debug:
+        var: push_result

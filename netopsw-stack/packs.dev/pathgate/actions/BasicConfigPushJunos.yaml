@@ -1,0 +1,11 @@
+name: BasicConfigPushJunos
+pack: pathgate
+runner_type: orquesta
+entry_point: workflows/BasicConfigPushJunos.yaml
+enabled: true
+description: Retrieves device_id and primary IP from NetBox given a hostname
+parameters:
+  hostname:
+    type: string
+    required: true
+    description: Device hostname to search in NetBox

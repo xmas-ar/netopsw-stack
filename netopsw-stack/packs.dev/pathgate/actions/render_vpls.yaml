@@ -1,0 +1,17 @@
+name: render_vpls
+pack: pathgate
+runner_type: python-script
+entry_point: render_vpls.py
+parameters:
+  template_path:
+    type: string
+    required: true
+  context:
+    type: object
+    required: false
+    description: "Jinja context (dict). You can use 'context' or 'context_file'."
+    default: {}
+  context_file:
+    type: string
+    required: false
+    description: "Path to JSON/YAML file with the context. Takes precedence if provided."

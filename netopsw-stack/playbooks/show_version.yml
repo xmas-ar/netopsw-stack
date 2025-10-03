@@ -1,0 +1,88 @@
+- name: Run show version on Junos device
+  hosts: "{{ target_host | default('all') }}"
+  gather_facts: false
+  # Por defecto usar CLI; si quieres netconf, pásalo vía inventario o extra_vars (ansible_connection=netconf)
+  connection: "{{ ansible_connection | default('network_cli') }}"
+  tasks:
+    - name: Determine transport
+      set_fact:
+        __use_netconf: "{{ (ansible_connection | default('network_cli')) == 'netconf' }}"
+
+    - block:
+        - name: Run show version as JSON (CLI)
+          when: not __use_netconf
+          ansible.netcommon.cli_command:
+            command: "show version | display json | no-more"
+          register: showver
+
+        - name: Run show version as JSON (NETCONF)
+          when: __use_netconf
+          junipernetworks.junos.junos_command:
+            display: json
+            commands:
+              - show version
+          register: showver
+
+        - name: Parse JSON and extract Junos version
+          vars:
+            __raw_json: "{{ ((showver.stdout | default('', true) | string) ~ ((showver.stdout_lines | default([], true)) | join(''))) | trim }}"
+            __json: "{{ (__raw_json | from_json) }}"
+            __candidates: "{{ __json | json_query('software-information[].junos-version[].data') }}"
+          set_fact:
+            device_version: "{{ (__candidates | first) | default('unknown') }}"
+      rescue:
+        - name: Run show version as TEXT (CLI)
+          when: not __use_netconf
+          ansible.netcommon.cli_command:
+            command: "show version | no-more"
+          register: showver_text
+
+        - name: Run show version as TEXT (NETCONF)
+          when: __use_netconf
+          junipernetworks.junos.junos_command:
+            commands:
+              - show version
+          register: showver_text
+
+        - name: Extract Junos version from TEXT
+          vars:
+            __lines: "{{ showver_text.stdout_lines | default([], true) }}"
+            __text_primary: "{{ __lines | join('\n') }}"
+            __raw_text: "{{ __text_primary if (__text_primary | length) > 0 else (showver_text.stdout | default('') | string) }}"
+            __text: "{{ __raw_text | regex_replace('\\x1B\\[[0-9;]*[A-Za-z]', '') }}"
+            __match1: "{{ __text | regex_findall('(?im)^\\s*Junos:\\s*([A-Za-z0-9_.-]+)') }}"
+            __match2: "{{ __text | regex_findall('(?im)JUNOS[^\\[]*\\[([A-Za-z0-9_.-]+)\\]') }}"
+            __match3: "{{ __text | regex_findall('(?im)Junos\\s+OS\\s+Release\\s*\\[([^\\]]+)\\]') }}"
+          set_fact:
+            device_version: "{{ (__match1 | first) | default((__match2 | first) | default((__match3 | first) | default('unknown'))) }}"
+
+        - name: Debug raw show version when unknown
+          when: device_version == 'unknown'
+          debug:
+            var: showver_text
+
+        - name: Run show version as XML (CLI)
+          when: device_version == 'unknown' and not __use_netconf
+          ansible.netcommon.cli_command:
+            command: "show version | display xml | no-more"
+          register: showver_xml
+
+        - name: Extract Junos version from XML
+          when: device_version == 'unknown' and showver_xml is defined
+          vars:
+            __xml_lines: "{{ showver_xml.stdout_lines | default([], true) }}"
+            __xml_primary: "{{ __xml_lines | join('\n') }}"
+            __xml_raw: "{{ __xml_primary if (__xml_primary | length) > 0 else (showver_xml.stdout | default('') | string) }}"
+            __xml_text: "{{ __xml_raw | regex_replace('\\x1B\\[[0-9;]*[A-Za-z]', '') }}"
+            __xml_match: "{{ __xml_text | regex_findall('(?is)<junos-version>\\s*([^<\\s]+)\\s*</junos-version>') }}"
+          set_fact:
+            device_version: "{{ (__xml_match | first) | default(device_version) }}"
+
+        - name: Debug raw XML when still unknown
+          when: device_version == 'unknown' and showver_xml is defined
+          debug:
+            var: showver_xml
+
+    - name: Return version to StackStorm
+      debug:
+        msg: "ST2_DEVICE_VERSION={{ device_version }}"

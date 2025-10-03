@@ -1,0 +1,126 @@
+- defaultTab: nodes
+  description: Ejecuta el workflow StackStorm pathgate.epl_aso_v1
+  executionEnabled: true
+  id: 6c1f6f0c-2b1c-4b8e-8b0c-51bd5b9f0b11
+  loglevel: INFO
+  name: pathgate - epl_aso_v1
+  nodeFilterEditable: false
+  options:
+  - name: sid
+    required: true
+  - name: pad
+    required: true
+  - name: paif
+    required: true
+  - name: pbd
+    required: true
+  - name: pbif
+    required: true
+  - name: bw
+    required: true
+  - name: lmpvlan
+    required: true
+  - name: prov
+    required: true
+  - name: dry_run
+    required: true
+    default: true
+    valueExposed: true
+    enforced: true
+    values:
+      - true
+      - false
+  - name: st2_api_key
+    description: "StackStorm API Key (se toma de Key Storage)"
+    required: true
+    secure: true
+    valueExposed: true
+    storagePath: "keys/st2/apikey/st2_api_key"
+  - name: st2_api_url
+    description: "ST2 API URL (cámbiala si Rundeck no está en la misma red)"
+    required: false
+    default: "http://st2api:9101"
+  scheduleEnabled: true
+  sequence:
+    commands:
+      - script: |-
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Usar variables de entorno que Rundeck expone para Options
+          ST2_API_URL="${RD_OPTION_ST2_API_URL:-http://st2api:9101}"
+          ST2_API_KEY="${RD_OPTION_ST2_API_KEY:-}"
+
+          if [ -z "$ST2_API_KEY" ]; then
+            echo "Falta ST2 API Key (st2_api_key)" >&2
+            exit 1
+          fi
+
+          # Construir JSON parámetros (sin comillas para int/bool)
+          PARAMS=$(cat <<JSON
+          {
+            "sid":"${RD_OPTION_SID}",
+            "pad":"${RD_OPTION_PAD}",
+            "paif":"${RD_OPTION_PAIF}",
+            "pbd":"${RD_OPTION_PBD}",
+            "pbif":"${RD_OPTION_PBIF}",
+            "bw":"${RD_OPTION_BW}",
+            "lmpvlan":${RD_OPTION_LMPVLAN},
+            "prov":"${RD_OPTION_PROV}",
+            "dry_run":${RD_OPTION_DRY_RUN}
+          }
+          JSON
+          )
+
+          # Disparar ejecución
+          RESP=$(curl -sfS -k -X POST "${ST2_API_URL%/}/executions" \
+            -H "St2-Api-Key: ${ST2_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"action\":\"pathgate.epl_aso_v1\",\"parameters\":${PARAMS}}")
+
+          EXEC_ID=$(echo "$RESP" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]\+\)".*/\1/p')
+          [ -n "$EXEC_ID" ] || { echo "No se pudo obtener EXEC_ID: $RESP" >&2; exit 2; }
+          echo "Ejecución iniciada: $EXEC_ID"
+
+          # Espera hasta finalizar
+          while :; do
+            STATUS=$(curl -sfS -k -H "St2-Api-Key: ${ST2_API_KEY}" "${ST2_API_URL%/}/executions/${EXEC_ID}" \
+              | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]\+\)".*/\1/p')
+            echo "Estado: $STATUS"
+            case "$STATUS" in
+              succeeded|failed|canceled|abandoned) break ;;
+              *) sleep 2 ;;
+            esac
+          done
+
+          # Obtener resultado final (JSON)
+          EXEC_JSON=$(curl -sfS -k -H "St2-Api-Key: ${ST2_API_KEY}" "${ST2_API_URL%/}/executions/${EXEC_ID}")
+
+          # Ruta opcional a jq montado en la imagen (ver ./files/rundeck/bin/jq)
+          JQ="/opt/rundeck/tools/jq"
+
+          echo "=== StackStorm Execution ==="
+          if [ -x "$JQ" ]; then
+            echo "$EXEC_JSON" | "$JQ" -r '. as $e | "ID: \(.id)\nStatus: \(.status)\nStart: \(.start_timestamp)\nEnd: \(.end_timestamp)"'
+
+            echo
+            echo "--- Outputs ---"
+            # Muestra todas las salidas del workflow (incluye cfg_a/cfg_b)
+            echo "$EXEC_JSON" | "$JQ" -r '.result.output // {} | to_entries[] | ("\(.key):"), ("\(.value)"), ""'
+
+            echo "--- Tasks (children) ---"
+            # Listar ejecuciones hijas (acciones/tareas)
+            CHILDREN=$(curl -sfS -k -H "St2-Api-Key: ${ST2_API_KEY}" "${ST2_API_URL%/}/executions?parent=${EXEC_ID}")
+            if [ -n "${CHILDREN}" ] && [ "${CHILDREN}" != "[]" ]; then
+              printf "%s\t%s\t%s\t%s\t%s\n" "ID" "ACTION" "STATUS" "START" "END"
+              echo "$CHILDREN" | "$JQ" -r '.[] | [(.id // "-"), (.action // "-"), (.status // "-"), (.start_timestamp // "-"), (.end_timestamp // "-" )] | @tsv'
+            else
+              echo "(Sin hijos: puede ser que el runner no devuelva children o usaste dry_run)"
+            fi
+          else
+            echo "(Sugerido) Instala jq en /opt/rundeck/tools/jq para una salida formateada"
+            echo "$EXEC_JSON"
+          fi
+    keepgoing: false
+    strategy: node-first
+  uuid: 6c1f6f0c-2b1c-4b8e-8b0c-51bd5b9f0b11

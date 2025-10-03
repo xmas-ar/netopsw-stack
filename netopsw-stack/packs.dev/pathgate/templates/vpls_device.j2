@@ -1,0 +1,40 @@
+{# Inputs:
+   TARGET ∈ {"A","B"}, SID, PROV, BW, VLAN, PAD, PAIF, PBD, PBIF,
+   SITE_A, SITE_B, SITEIDA, SITEIDB, RDPRE_A, RDPRE_B, RT_ASN #}
+
+{%- set SERVICE = PROV|upper ~ '-' ~ BW ~ 'M-' ~ SID -%}
+{%- set BASEIF = PAIF if TARGET == 'A' else PBIF -%}
+{%- set SITE = SITE_A if TARGET == 'A' else SITE_B -%}
+{%- set SITEID = SITEIDA if TARGET == 'A' else SITEIDB -%}
+{%- set RDPRE = RDPRE_A if TARGET == 'A' else RDPRE_B -%}
+{%- set VLAN6 = "%06d"|format(VLAN|int) -%}
+{%- set POLICER = BW ~ "_M" -%}
+
+set policy-options policy-statement {{ SERVICE }}_IN term 1 from community {{ SERVICE }}-rt
+set policy-options policy-statement {{ SERVICE }}_IN term 1 then accept
+set policy-options policy-statement {{ SERVICE }}_IN then reject
+set policy-options policy-statement {{ SERVICE }}_OUT term 1 then community add {{ SERVICE }}-rt
+set policy-options policy-statement {{ SERVICE }}_OUT term 1 then accept
+set policy-options policy-statement {{ SERVICE }}_OUT then reject
+set policy-options community {{ SERVICE }}-rt members target:{{ RT_ASN }}:{{ VLAN6 }}
+
+set routing-instances {{ SERVICE }} instance-type vpls
+set routing-instances {{ SERVICE }} protocols vpls mac-pinning
+set routing-instances {{ SERVICE }} protocols vpls mac-table-size 1000
+set routing-instances {{ SERVICE }} protocols vpls interface-mac-limit 200
+set routing-instances {{ SERVICE }} protocols vpls interface {{ BASEIF }}.{{ VLAN }}
+set routing-instances {{ SERVICE }} protocols vpls site {{ SITE }} interface {{ BASEIF }}.{{ VLAN }}
+set routing-instances {{ SERVICE }} protocols vpls site {{ SITE }} site-identifier {{ SITEID }}
+set routing-instances {{ SERVICE }} protocols vpls site-range 256
+set routing-instances {{ SERVICE }} protocols vpls no-tunnel-services
+set routing-instances {{ SERVICE }} description {{ SERVICE }}
+set routing-instances {{ SERVICE }} vlan-id {{ VLAN }}
+set routing-instances {{ SERVICE }} interface {{ BASEIF }}.{{ VLAN }}
+set routing-instances {{ SERVICE }} route-distinguisher {{ RDPRE }}:{{ VLAN6 }}
+set routing-instances {{ SERVICE }} vrf-import {{ SERVICE }}_IN
+set routing-instances {{ SERVICE }} vrf-export {{ SERVICE }}_OUT
+
+set interfaces {{ BASEIF }} unit {{ VLAN }} description "Cust: {{ PROV|upper }} {{ '{' ~ SID ~ '}' }} - [EPL {{ BW }}M]"
+set interfaces {{ BASEIF }} unit {{ VLAN }} encapsulation vlan-vpls
+set interfaces {{ BASEIF }} unit {{ VLAN }} vlan-id {{ VLAN }}
+set interfaces {{ BASEIF }} unit {{ VLAN }} family vpls policer input {{ POLICER }}

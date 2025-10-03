@@ -1,0 +1,20 @@
+name: epl_aso_v1
+pack: pathgate
+runner_type: orquesta
+entry_point: workflows/epl_aso_v1.yaml
+enabled: true
+description: "Render VPLS config for A/B and optionally apply and verify"
+parameters:
+  sid:        {type: string, required: true}
+  pad:        {type: string, required: true}
+  paif:       {type: string, required: true}
+  pbd:        {type: string, required: true}
+  pbif:       {type: string, required: true}
+  bw:         {type: string, required: true, description: "Mbps, e.g. 50"}
+  lmpvlan:    {type: integer, required: true}
+  prov:       {type: string, required: true}
+  dry_run:    {type: boolean, required: true, default: true}
+  template_path:
+    type: string
+    required: false
+    default: "/opt/stackstorm/templates/vpls_device.j2"

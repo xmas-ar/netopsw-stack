@@ -1,0 +1,8 @@
+[all]
+10.10.40.45
+
+[all:vars]
+ansible_user=
+ansible_password=
+ansible_network_os=junipernetworks.junos.junos
+ansible_connection=network_cli

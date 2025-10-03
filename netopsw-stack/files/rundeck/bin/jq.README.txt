@@ -1,0 +1,8 @@
+Optional: place a statically compiled `jq` binary here as `jq` to get pretty-printed results in the Rundeck job output.
+
+- Download: https://github.com/stedolan/jq/releases or https://github.com/jqlang/jq/releases
+- Put the executable at: files/rundeck/bin/jq
+- It will be available inside the container at: /opt/rundeck/tools/jq
+- Make it executable: chmod +x files/rundeck/bin/jq
+
+If missing, the job prints raw JSON.

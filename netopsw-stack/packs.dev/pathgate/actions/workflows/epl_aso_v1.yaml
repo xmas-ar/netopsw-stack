@@ -1,0 +1,311 @@
+version: '1.0'
+description: "Provision VPLS end-to-end: render -> device precheck -> NetBox dup/create -> push -> verify"
+
+input:
+  - sid
+  - pad
+  - paif
+  - pbd
+  - pbif
+  - bw
+  - lmpvlan
+  - prov
+  - dry_run
+  - template_path
+
+vars:
+  - template_path: "/opt/stackstorm/templates/vpls_device.j2"
+  - site_a: 10
+  - site_b: 40
+  - siteid_a: 1
+  - siteid_b: 2
+  - rd_a_prefix: 1010
+  - rd_b_prefix: 1040
+  - rt_asn: 65400
+
+tasks:
+
+  # [113, 59]
+  init:
+    action: core.noop
+    next:
+      - publish:
+          - precheck_a: null
+          - precheck_b: null
+          - nb_service_id: null
+          - applied: false
+          - verify_status: null
+          - cfg_a: null
+          - cfg_b: null
+        do: validate_inputs
+
+  # [9, 172]
+  validate_inputs:
+    action: core.noop
+    next:
+      - when: <% ctx().sid and ctx().pad and ctx().paif and ctx().pbd and ctx().pbif and ctx().bw and ctx().lmpvlan and ctx().prov %>
+        do: build_config_a
+      - when: <% not (ctx().sid and ctx().pad and ctx().paif and ctx().pbd and ctx().pbif and ctx().bw and ctx().lmpvlan and ctx().prov) %>
+        do: fail_bad_input
+
+  # [285, 178]
+  fail_bad_input:
+    action: core.local
+    input:
+      cmd: "echo 'Missing required inputs' && exit 2"
+
+  # --- NetBox A: obtain mgmt IP (invoked just before applying) ---
+  # [586, 555]
+  get_device_a:
+    action: netbox.get.dcim.devices
+    input:
+      name: ["<% ctx().pad %>"]
+    next:
+      - when: <% result().result.raw.count > 0 %>
+        publish:
+          - device_a_id: <% result().result.raw.results[0].id %>
+          - ip_a: <% result().result.raw.results[0].primary_ip4.address.split('/')[0] %>
+        do: get_device_b
+      - when: <% result().result.raw.count = 0 %>
+        do: fail_pad_not_found
+
+  # [851, 567]
+  fail_pad_not_found:
+    action: core.local
+    input:
+      cmd: "echo 'Device A not found in NetBox: <% ctx().pad %>' && exit 3"
+
+  # --- NetBox B: obtain mgmt IP (invoked just before applying) ---
+  # [586, 679]
+  get_device_b:
+    action: netbox.get.dcim.devices
+    input:
+      name: ["<% ctx().pbd %>"]
+    next:
+      - when: <% result().result.raw.count > 0 %>
+        publish:
+          - device_b_id: <% result().result.raw.results[0].id %>
+          - ip_b: <% result().result.raw.results[0].primary_ip4.address.split('/')[0] %>
+        do: apply_config_a
+      - when: <% result().result.raw.count = 0 %>
+        do: fail_pbd_not_found
+
+  # [851, 677]
+  fail_pbd_not_found:
+    action: core.local
+    input:
+      cmd: "echo 'Device B not found in NetBox: <% ctx().pbd %>' && exit 4"
+
+  # --- Render configs first ---
+  # [9, 278]
+  build_config_a:
+    action: pathgate.render_vpls
+    input:
+      template_path: "<% ctx().template_path %>"
+      context:
+        TARGET: "A"
+        SID: "<% ctx().sid %>"
+        PROV: "<% ctx().prov %>"
+        BW: "<% ctx().bw %>"
+        VLAN: "<% ctx().lmpvlan %>"
+        PAD: "<% ctx().pad %>"
+        PAIF: "<% ctx().paif %>"
+        PBD: "<% ctx().pbd %>"
+        PBIF: "<% ctx().pbif %>"
+        SITE_A: "<% ctx().site_a %>"
+        SITE_B: "<% ctx().site_b %>"
+        SITEIDA: "<% ctx().siteid_a %>"
+        SITEIDB: "<% ctx().siteid_b %>"
+        RDPRE_A: "<% ctx().rd_a_prefix %>"
+        RDPRE_B: "<% ctx().rd_b_prefix %>"
+        RT_ASN: "<% ctx().rt_asn %>"
+    next:
+      - publish:
+          - cfg_a: "<% result().result.rendered %>"
+        do: build_config_b
+
+  # [286, 289]
+  build_config_b:
+    action: pathgate.render_vpls
+    input:
+      template_path: "<% ctx().template_path %>"
+      context:
+        TARGET: "B"
+        SID: "<% ctx().sid %>"
+        PROV: "<% ctx().prov %>"
+        BW: "<% ctx().bw %>"
+        VLAN: "<% ctx().lmpvlan %>"
+        PAD: "<% ctx().pad %>"
+        PAIF: "<% ctx().paif %>"
+        PBD: "<% ctx().pbd %>"
+        PBIF: "<% ctx().pbif %>"
+        SITE_A: "<% ctx().site_a %>"
+        SITE_B: "<% ctx().site_b %>"
+        SITEIDA: "<% ctx().siteid_a %>"
+        SITEIDB: "<% ctx().siteid_b %>"
+        RDPRE_A: "<% ctx().rd_a_prefix %>"
+        RDPRE_B: "<% ctx().rd_b_prefix %>"
+        RT_ASN: "<% ctx().rt_asn %>"
+    next:
+      - publish:
+          - cfg_b: "<% result().result.rendered %>"
+        do: device_precheck_a
+
+  # --- Device precheck: use hostnames (not IPs) ---
+  # [7, 403]
+  device_precheck_a:
+    action: ansible.playbook
+    input:
+      playbook: /opt/stackstorm/playbooks/if_check.yml
+      inventory_file: /etc/ansible/hosts
+      limit: "<% ctx().pad %>"
+      extra_vars:
+        - "base_if=<% ctx().paif %>"
+        - "unit=<% ctx().lmpvlan %>"
+    next:
+      - when: <% succeeded() %>
+        publish:
+          - precheck_a: ok
+        do: device_precheck_b
+      - when: <% failed() %>
+        do: fail_ifcheck_a
+
+  # [281, 418]
+  fail_ifcheck_a:
+    action: core.local
+    input:
+      cmd: "echo 'Precheck failed on A: <% ctx().pad %> if=<% ctx().paif %>.<% ctx().lmpvlan %>' && exit 10"
+
+  # [9, 515]
+  device_precheck_b:
+    action: ansible.playbook
+    input:
+      playbook: /opt/stackstorm/playbooks/if_check.yml
+      inventory_file: /etc/ansible/hosts
+      limit: "<% ctx().pbd %>"
+      extra_vars:
+        - "base_if=<% ctx().pbif %>"
+        - "unit=<% ctx().lmpvlan %>"
+    next:
+      - when: <% succeeded() %>
+        publish:
+          - precheck_b: ok
+        do: nb_check_duplicates
+      - when: <% failed() %>
+        do: fail_ifcheck_b
+
+  # [283, 526]
+  fail_ifcheck_b:
+    action: core.local
+    input:
+      cmd: "echo 'Precheck failed on B: <% ctx().pbd %> if=<% ctx().pbif %>.<% ctx().lmpvlan %>' && exit 11"
+
+  # --- NetBox: detect duplicate by SID ---
+  # [276, 633]
+  nb_check_duplicates:
+    action: netbox.get.circuits.circuits
+    input:
+      cid: ["<% ctx().sid %>"]
+    next:
+      - when: <% result().result.raw.count > 0 %>
+        do: fail_duplicate_service
+      - when: <% result().result.raw.count = 0 %>
+        do: nb_maybe_create
+
+  # [16, 643]
+  fail_duplicate_service:
+    action: core.local
+    input:
+      cmd: "echo 'Duplicate VPLS service in NetBox for SID=<% ctx().sid %>. Aborting.' && exit 8"
+
+  # --- Create in NetBox only if not dry-run ---
+  # [586, 180]
+  nb_maybe_create:
+    action: core.noop
+    next:
+      - when: <% boolean(ctx().dry_run) = true %>
+        publish:
+          - nb_service_id: null
+        do: maybe_apply_config
+      - do: nb_create_service
+
+  # [792, 294]
+  nb_create_service:
+    action: core.local
+    input:
+      cmd: >
+        echo 'Create Service in NetBox: SID=<% ctx().sid %>, PROV=<% ctx().prov %>, VLAN=<% ctx().lmpvlan %>, BW=<% ctx().bw %>'
+    next:
+      - publish:
+          - nb_service_id: "<% ctx().sid %>"
+        do: maybe_apply_config
+
+  # --- Push and verification: both skippable via dry_run ---
+  # [586, 427]
+  maybe_apply_config:
+    action: core.noop
+    next:
+      - when: <% boolean(ctx().dry_run) = true %>
+        do: skip_apply_and_verify
+      - do: get_device_a
+
+  # [847, 427]
+  skip_apply_and_verify:
+    action: core.local
+    input:
+      cmd: "echo 'Dry-run: skipping config apply and VPLS verification'"
+    next:
+      - publish:
+          - applied: false
+          - verify_status: "skipped"
+        do: done
+
+  # [1118, 476]
+  apply_config_a:
+    action: ansible.playbook
+    input:
+      playbook: /opt/stackstorm/playbooks/push_config.yml
+      inventory_file: /etc/ansible/hosts
+      limit: "<% ctx().ip_a %>"
+      extra_vars:
+        - "config_text=<% ctx().cfg_a %>"
+    next:
+      - do: apply_config_b
+
+  # [1119, 572]
+  apply_config_b:
+    action: ansible.playbook
+    input:
+      playbook: /opt/stackstorm/playbooks/push_config.yml
+      inventory_file: /etc/ansible/hosts
+      limit: "<% ctx().ip_b %>"
+      extra_vars:
+        - "config_text=<% ctx().cfg_b %>"
+    next:
+      - do: verify_connectivity
+
+  # [1119, 674]
+  verify_connectivity:
+    action: ansible.playbook
+    input:
+      playbook: /opt/stackstorm/playbooks/vpls_check.yml
+      inventory_file: /etc/ansible/hosts
+      limit: "<% ctx().ip_a %>,<% ctx().ip_b %>"
+    next:
+      - publish:
+          - applied: true
+          - verify_status: "<% result().status %>"
+        do: done
+
+  # [1100, 99]
+  done:
+    action: core.noop
+
+output:
+  - precheck_a: "<% ctx().precheck_a %>"
+  - precheck_b: "<% ctx().precheck_b %>"
+  - netbox_created: "<% ctx().nb_service_id != null %>"
+  - configuration_applied: "<% ctx().applied %>"
+  - connectivity_check: "<% ctx().verify_status %>"
+  - cfg_a: "<% ctx().cfg_a %>"
+  - cfg_b: "<% ctx().cfg_b %>"

@@ -1,0 +1,15 @@
+---
+- name: Verify VPLS connectivity status
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Check number of MACs learned in all VPLS instances
+      junipernetworks.junos.junos_command:
+        commands:
+          - show l2-learning mac-table summary
+      register: mac_summary
+      changed_when: false
+
+    - name: Output MAC summary
+      ansible.builtin.debug:
+        var: mac_summary.stdout_lines

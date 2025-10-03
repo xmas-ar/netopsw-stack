@@ -1,0 +1,11 @@
+version: 1.0
+description: Simple echo test
+
+input:
+  - hostname
+
+tasks:
+  show_input:
+    action: core.echo
+    input:
+      message: "hostname is <% ctx().get('hostname') %>"

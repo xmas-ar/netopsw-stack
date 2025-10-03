@@ -1,0 +1,3 @@
+{"TARGET":"A","SID":"GC009876","PROV":"ACME","BW":"50","VLAN":197,
+ "PAD":"usala-mx1","PAIF":"ge-0/0/9","PBD":"usamia-mx1","PBIF":"xe-1/2/6",
+ "SITE_A":10,"SITE_B":40,"SITEIDA":1,"SITEIDB":2,"RDPRE_A":1010,"RDPRE_B":1040,"RT_ASN":65400}

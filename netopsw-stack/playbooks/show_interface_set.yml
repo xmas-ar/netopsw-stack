@@ -1,0 +1,48 @@
+- name: Show interface config (set format) on Junos device
+  hosts: "{{ target_host | default('all') }}"
+  gather_facts: false
+  # Para este playbook usamos CLI. Asegúrate que el inventario tenga network_cli
+  connection: "{{ ansible_connection | default('network_cli') }}"
+
+  vars:
+    base_if: "{{ base_if | default(omit) }}"   # ej: ge-0/0/9
+    unit: "{{ unit | default(omit) }}"         # ej: 197 (opcional)
+
+  tasks:
+    - name: Validate required vars
+      assert:
+        that:
+          - base_if is defined
+        fail_msg: "Falta 'base_if' (ej: ge-0/0/9)"
+
+    - name: Build command
+      set_fact:
+        __cmd: >-
+          {{
+            ("show configuration interfaces %s unit %s | display set | no-more" % (base_if, unit))
+            if (unit is defined) else
+            ("show configuration interfaces %s | display set | no-more" % base_if)
+          }}
+
+    - name: Run show configuration ... | display set (CLI)
+      ansible.netcommon.cli_command:
+        command: "{{ __cmd }}"
+      register: result
+
+    - name: Normalize lines
+      vars:
+        __lines: "{{ result.stdout_lines | default([], true) }}"
+        __text_primary: "{{ __lines | join('\n') }}"
+        __raw_text: "{{ __text_primary if (__text_primary | length) > 0 else (result.stdout | default('') | string) }}"
+        __text: "{{ __raw_text | regex_replace('\\x1B\\[[0-9;]*[A-Za-z]', '') }}"
+      set_fact:
+        if_config_lines: "{{ __text.split('\n') | map('trim') | select('length') | list }}"
+
+    - name: Output single-line for StackStorm GUI copy-paste
+      debug:
+        msg: "ST2_IF_CONFIG_SET={{ if_config_lines | join('; ') }}"
+
+    - name: Optional verbose output (lines)
+      debug:
+        var: if_config_lines
+        verbosity: 1
